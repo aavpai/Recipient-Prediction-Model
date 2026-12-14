@@ -97,6 +97,30 @@
           <section class="panel input-panel">
             <div class="section-heading">
               <div>
+                <h2>Append another distribution</h2>
+                <p>Use this for weekday or other non-core distributions. These visits update recipient recency and household history, but do not count as a Drive 1 / Drive 2 opportunity.</p>
+              </div>
+            </div>
+            <form action="{{ url_for('update_other') }}" method="post" enctype="multipart/form-data" class="forecast-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label class="field span-2">
+                <span>Non-core distribution CSV</span>
+                <input type="file" name="data_file" accept=".csv,text/csv" required>
+              </label>
+              <label class="field">
+                <span>Distribution date</span>
+                <input type="date" name="distribution_date" required>
+              </label>
+              <div class="span-2 action-row">
+                <button type="submit">Import other distribution</button>
+                <span class="privacy-note">This does not increment core-drive attendance opportunities.</span>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel input-panel">
+            <div class="section-heading">
+              <div>
                 <h2>Forecast the next drive</h2>
                 <p>No CSV upload is needed. The model scores the saved recipient states and rolling visit counts.</p>
               </div>
