@@ -13,7 +13,7 @@
       <div>
         <div class="eyebrow">SEVA DATA PROJECT</div>
         <h1>Recipient Forecast</h1>
-        <p class="subtitle">Estimate how many previously observed households are likely to return for an upcoming distribution drive.</p>
+        <p class="subtitle">Forecast returning households and households first observed in Seva's historical records.</p>
       </div>
       <form action="{{ url_for('logout') }}" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -116,7 +116,7 @@
               </label>
               <div class="span-2 action-row">
                 <button type="submit">Generate forecast</button>
-                <span class="privacy-note">Forecasts cover previously observed recipients, not first-time households.</span>
+                <span class="privacy-note">Forecasts combine returning recipients with a separate estimate of first-observed households.</span>
               </div>
             </form>
           </section>
@@ -193,15 +193,25 @@
         </div>
 
         <div class="metric-grid">
-          <article class="metric-card primary-card">
-            <div class="metric-label">Predicted returning households</div>
+          <article class="metric-card">
+            <div class="metric-label">Expected returning households</div>
             <div class="metric-value">{{ result.predicted_returning_households }}</div>
-            <div class="metric-foot">Model sum: {{ result.predicted_returning_households_exact }}</div>
+            <div class="metric-foot">Sum of individual return probabilities</div>
           </article>
           <article class="metric-card">
-            <div class="metric-label">Approx. 80% model interval</div>
+            <div class="metric-label">Expected new households</div>
+            <div class="metric-value">{{ result.predicted_new_households }}</div>
+            <div class="metric-foot">First observed in Seva's export</div>
+          </article>
+          <article class="metric-card primary-card">
+            <div class="metric-label">Expected total households</div>
+            <div class="metric-value">{{ result.predicted_total_households }}</div>
+            <div class="metric-foot">Returning + first-observed</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-label">Returning-household 80% interval</div>
             <div class="metric-value compact">{{ result.interval_low }}–{{ result.interval_high }}</div>
-            <div class="metric-foot">Independence approximation</div>
+            <div class="metric-foot">Poisson-binomial approximation; applies to returning component only</div>
           </article>
           <article class="metric-card">
             <div class="metric-label">People in returning households</div>
@@ -231,15 +241,16 @@
 
           <article class="panel explanation-panel">
             <h3>How to read this forecast</h3>
-            <p>Each previously observed recipient receives an attendance probability based on their history and the upcoming drive type. Adding those probabilities produces the expected number of returning households.</p>
-            <p><strong>This does not include first-time households.</strong> A separate new-household model is needed for a total-attendance forecast.</p>
+            <p>Model A assigns each previously observed recipient an attendance probability. Model B estimates the number of households whose first recorded Guest ID visit occurs on this drive. The two expected counts are added to produce the total-household forecast.</p>
+            <p><strong>Important definition:</strong> “New” means first observed in the available Seva export, not necessarily a person's first-ever visit to Seva. The new-household model uses a six-month warm-up to reduce left-censoring at the start of the historical export.</p>
+            <p class="muted">Returning model trained through {{ result.trained_through }}. New-household model trained through {{ result.new_model_trained_through }}.</p>
           </article>
         </div>
       </section>
       {% endif %}
 
       <section class="method-note">
-        <strong>Model scope:</strong> returning known recipients only. Drive 2 and TEFAP always occur together historically, so the model cannot separate a pure later-in-month effect from the extra-food/TEFAP effect.
+        <strong>Model scope:</strong> the combined forecast covers returning recipients plus first-observed households. It does not guarantee every first-observed Guest ID is genuinely new to Seva. Drive 2 and TEFAP always occur together historically, so the model cannot separate a pure later-in-month effect from the extra-food/TEFAP effect.
       </section>
     </main>
 
