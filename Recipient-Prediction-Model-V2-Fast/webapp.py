@@ -340,6 +340,42 @@ def update():
         return _render_home_error(str(exc)), 400
 
 
+
+@app.post("/update-other")
+@login_required
+def update_other():
+    """Import a non-core distribution without creating a core-drive opportunity."""
+    started = perf_counter()
+    try:
+        if not storage.is_configured():
+            raise ValueError("Persistent storage is not configured. Add DATABASE_URL in Render first.")
+        upload = request.files.get("data_file")
+        if upload is None or not upload.filename:
+            raise ValueError("Choose the CSV for the completed non-core distribution.")
+        if not upload.filename.lower().endswith(".csv"):
+            raise ValueError("The uploaded file must be a CSV export.")
+
+        distribution_date = date.fromisoformat(request.form.get("distribution_date", ""))
+        if CALENDAR_OVERRIDES is not None and not CALENDAR_OVERRIDES.empty:
+            core_dates = set(pd.to_datetime(CALENDAR_OVERRIDES["date"]).dt.date)
+            if distribution_date in core_dates:
+                raise ValueError("This is a scheduled core-drive date. Use the Drive 1 / Drive 2 import instead.")
+
+        visits, digest = _parse_upload(upload)
+        if visits["date"].nunique() != 1 or visits["date"].iloc[0] != distribution_date:
+            raise ValueError("Every row in the uploaded file must match the selected distribution date.")
+
+        summary = storage.apply_other_distribution(visits, distribution_date, digest)
+        app.logger.info(
+            "Non-core distribution imported: date=%s attendees=%s elapsed_seconds=%.2f",
+            distribution_date.isoformat(), summary["attendees"], perf_counter() - started,
+        )
+        return redirect(url_for("home"))
+    except Exception as exc:
+        app.logger.exception("Non-core distribution import failed.")
+        return _render_home_error(str(exc)), 400
+
+
 def _render_home_error(message: str):
     db_status = None
     db_error = None
