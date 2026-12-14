@@ -32,7 +32,7 @@ MODEL_PATH = BASE_DIR / "models" / "seva_operational_model.joblib"
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_urlsafe(32)
 app.config.update(
-    MAX_CONTENT_LENGTH=50 * 1024 * 1024,
+    MAX_CONTENT_LENGTH=100 * 1024 * 1024,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "true").lower() == "true",
     SESSION_COOKIE_SAMESITE="Lax",
@@ -389,7 +389,7 @@ def forecast():
 @app.errorhandler(413)
 def too_large(_exc):
     return _render_home_error(
-        "That CSV is larger than the 50 MB upload limit. Export only the required Guest Visit columns if possible."
+        "That CSV is larger than the 100 MB upload limit. Export only the required Guest Visit columns if possible."
     ), 413
 
 
