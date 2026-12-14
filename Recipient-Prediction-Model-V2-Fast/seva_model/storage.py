@@ -498,6 +498,13 @@ def apply_other_distribution(visits, distribution_date: date, file_sha256: str) 
                 f"This distribution date must be later than the latest imported visit ({latest_visit})."
             )
 
+        is_core_drive = conn.execute(
+            "SELECT 1 FROM core_drives WHERE drive_date = %s",
+            (distribution_date,),
+        ).fetchone()
+        if is_core_drive:
+            raise ValueError("This date is already recorded as a core drive. Use the Drive 1 / Drive 2 import.")
+
         duplicate = conn.execute(
             """
             SELECT 1 FROM import_log
