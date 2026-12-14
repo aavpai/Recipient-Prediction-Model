@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from typing import Any
 
 import psycopg
+import pandas as pd
 from psycopg.rows import dict_row
 
 from .features import build_recipient_state_snapshot
@@ -502,3 +503,54 @@ def fetch_scoring_state(future_date: date) -> tuple[list[dict], dict[str, dict[s
         for row in state_rows
     }
     return state_rows, recent_counts, date.fromisoformat(previous) if previous else None
+
+
+
+def fetch_drive_history() -> pd.DataFrame:
+    """Return aggregate core-drive history for the new-recipient count model.
+
+    The query exports one aggregate row per drive. It does not return Guest IDs
+    or any recipient-level records.
+    """
+    if not is_configured():
+        raise RuntimeError("Persistent storage is not configured. Set DATABASE_URL first.")
+    ensure_schema()
+    with _connect() as conn:
+        if _get_meta(conn, "initialized") != "true":
+            raise ValueError("Initialize the lifetime export before forecasting.")
+
+        rows = conn.execute(
+            """
+            WITH first_seen AS (
+                SELECT guest_id, MIN(visit_date) AS first_date
+                FROM recipient_visits
+                GROUP BY guest_id
+            )
+            SELECT
+                c.drive_date AS date,
+                c.position,
+                c.second_drive,
+                c.toy,
+                c.backpack,
+                c.thanksgiving,
+                c.christmas,
+                COUNT(v.guest_id) FILTER (
+                    WHERE fs.first_date = c.drive_date
+                ) AS new_recipients,
+                COUNT(v.guest_id) FILTER (
+                    WHERE fs.first_date < c.drive_date
+                ) AS actual_returning,
+                COUNT(v.guest_id) AS actual_total
+            FROM core_drives AS c
+            LEFT JOIN recipient_visits AS v
+                ON v.visit_date = c.drive_date
+            LEFT JOIN first_seen AS fs
+                ON fs.guest_id = v.guest_id
+            GROUP BY
+                c.drive_date, c.position, c.second_drive, c.toy,
+                c.backpack, c.thanksgiving, c.christmas
+            ORDER BY c.drive_date
+            """
+        ).fetchall()
+
+    return pd.DataFrame([dict(row) for row in rows])
