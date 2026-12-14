@@ -101,6 +101,28 @@ ON CONFLICT (guest_id) DO UPDATE SET
     prior_christmas_attended = GREATEST(recipient_state.prior_christmas_attended, EXCLUDED.prior_christmas_attended)
 """
 
+OTHER_ATTENDEE_UPSERT = """
+INSERT INTO recipient_state (
+    guest_id, first_date, last_any_date, last_core_date, all_prior_visits,
+    core_opps, core_visits, d1_opps, d2_opps, d1_visits, d2_visits,
+    ordinary_d1_visits, ordinary_d2_visits, attended_prev_core,
+    consecutive_misses, total_individuals, kids, adults, seniors, homeless,
+    prior_toy_attended, prior_backpack_attended,
+    prior_thanksgiving_attended, prior_christmas_attended
+) VALUES (
+    %s, %s, %s, NULL, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, %s, %s, %s, %s, %s, 0, 0, 0, 0
+)
+ON CONFLICT (guest_id) DO UPDATE SET
+    last_any_date = EXCLUDED.last_any_date,
+    all_prior_visits = recipient_state.all_prior_visits + 1,
+    total_individuals = EXCLUDED.total_individuals,
+    kids = EXCLUDED.kids,
+    adults = EXCLUDED.adults,
+    seniors = EXCLUDED.seniors,
+    homeless = EXCLUDED.homeless
+"""
+
 SCHEMA_STATEMENTS = [
     """
     CREATE TABLE IF NOT EXISTS seva_meta (
@@ -447,6 +469,72 @@ def apply_drive(visits, drive_meta: dict, file_sha256: str) -> dict[str, int]:
 
     return {"attendees": len(visit_values), "drive_position": position}
 
+
+
+def apply_other_distribution(visits, distribution_date: date, file_sha256: str) -> dict[str, int]:
+    """Append a non-core distribution to recipient visit history only.
+
+    It updates last-any-visit and household information but does not create a
+    core-drive opportunity or change Drive 1 / Drive 2 attendance rates.
+    """
+    if not is_configured():
+        raise RuntimeError("Persistent storage is not configured. Set DATABASE_URL first.")
+    if visits.empty:
+        raise ValueError("The distribution export contains no usable recipient visits.")
+    if visits["date"].nunique() != 1 or visits["date"].iloc[0] != distribution_date:
+        raise ValueError("Every row in this upload must belong to the selected distribution date.")
+
+    visit_values = _visit_values(visits)
+    ensure_schema()
+    with _connect() as conn:
+        if _get_meta(conn, "initialized") != "true":
+            raise ValueError("Upload the lifetime export first to initialize recipient history.")
+
+        latest_visit = conn.execute(
+            "SELECT MAX(visit_date) AS latest_visit FROM recipient_visits"
+        ).fetchone()["latest_visit"]
+        if latest_visit and distribution_date <= latest_visit:
+            raise ValueError(
+                f"This distribution date must be later than the latest imported visit ({latest_visit})."
+            )
+
+        duplicate = conn.execute(
+            """
+            SELECT 1 FROM import_log
+            WHERE import_type = 'other_distribution' AND drive_date = %s
+            """,
+            (distribution_date,),
+        ).fetchone()
+        if duplicate:
+            raise ValueError("This non-core distribution date has already been imported.")
+
+        attendee_values = [
+            (
+                str(row["guest_id"]).strip(),
+                distribution_date,
+                distribution_date,
+                int(row["total_individuals"]),
+                int(row["kids"]),
+                int(row["adults"]),
+                int(row["seniors"]),
+                int(row["homeless"]),
+            )
+            for row in visits.to_dict("records")
+        ]
+        with conn.cursor() as cur:
+            cur.executemany(OTHER_ATTENDEE_UPSERT, attendee_values)
+        _insert_visits(conn, visit_values)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO import_log (
+                    import_type, drive_date, file_sha256, visits_loaded
+                ) VALUES ('other_distribution', %s, %s, %s)
+                """,
+                (distribution_date, file_sha256, len(visit_values)),
+            )
+
+    return {"attendees": len(visit_values), "distribution_date": distribution_date.isoformat()}
 
 def fetch_scoring_state(future_date: date) -> tuple[list[dict], dict[str, dict[str, int]], date | None]:
     """Fetch compact state plus rolling counts for one upcoming drive."""
