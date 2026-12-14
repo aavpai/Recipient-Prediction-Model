@@ -5,9 +5,12 @@ from functools import wraps
 from pathlib import Path
 import hashlib
 import hmac
+import json
 import math
 import os
 import secrets
+
+import pandas as pd
 from time import perf_counter
 
 import joblib
@@ -16,18 +19,26 @@ from flask import Flask, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFProtect
 
 from seva_model import storage
-from seva_model.calendar import future_drive_meta, infer_core_calendar
+from seva_model.calendar import future_drive_meta, infer_core_calendar, load_overrides
 from seva_model.config import load_config
 from seva_model.features import (
     FEATURES,
     build_future_scoring_frame,
     build_scoring_frame_from_states,
 )
-from seva_model.io import collapse_to_visits, load_raw_export
+from seva_model.io import load_visit_export
+from seva_model.new_recipient import (
+    build_future_new_recipient_features,
+    build_future_new_recipient_features_from_history,
+    predict_from_json_artifact,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config" / "drive_calendar.yaml"
+CALENDAR_OVERRIDES_PATH = BASE_DIR / "config" / "drive_calendar_overrides.csv"
+ANOMALY_WEIGHTS_PATH = BASE_DIR / "config" / "event_anomaly_weights.csv"
 MODEL_PATH = BASE_DIR / "models" / "seva_operational_model.joblib"
+NEW_RECIPIENT_MODEL_PATH = BASE_DIR / "models" / "seva_new_recipient_model.json"
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_urlsafe(32)
@@ -44,10 +55,22 @@ APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 AUTH_READY = bool(APP_PASSWORD and os.environ.get("SECRET_KEY"))
 
 CONFIG = load_config(CONFIG_PATH)
+CALENDAR_OVERRIDES = (
+    load_overrides(CALENDAR_OVERRIDES_PATH)
+    if CALENDAR_OVERRIDES_PATH.exists() else None
+)
+ANOMALIES = (
+    pd.read_csv(ANOMALY_WEIGHTS_PATH)
+    if ANOMALY_WEIGHTS_PATH.exists() else pd.DataFrame()
+)
 MODEL_BUNDLE = joblib.load(MODEL_PATH)
 MODEL = MODEL_BUNDLE["gradient_boosting_model"]
 MODEL_FEATURES = MODEL_BUNDLE.get("features", FEATURES)
-TRAINED_THROUGH = MODEL_BUNDLE.get("trained_through", "2026-09-26")
+TRAINED_THROUGH = MODEL_BUNDLE.get("trained_through", "unknown")
+if not NEW_RECIPIENT_MODEL_PATH.exists():
+    raise RuntimeError("The new-recipient count model artifact is missing.")
+NEW_RECIPIENT_MODEL = json.loads(NEW_RECIPIENT_MODEL_PATH.read_text(encoding="utf-8"))
+NEW_RECIPIENT_TRAINED_THROUGH = NEW_RECIPIENT_MODEL.get("trained_through", "unknown")
 
 # One-worker cache for the legacy cumulative-upload path. The file is hashed as
 # a stream; it is never copied into a second large bytes object.
@@ -115,13 +138,16 @@ def _hash_upload(file_storage) -> str:
 
 
 def _parse_upload(file_storage):
-    """Parse the required CSV fields after streaming the file hash."""
+    """Hash and parse the CSV in chunks, retaining only normalized visit rows."""
+    started = perf_counter()
     digest = _hash_upload(file_storage)
-    raw = load_raw_export(file_storage.stream)
-    visits = collapse_to_visits(raw)
-    del raw
+    visits = load_visit_export(file_storage.stream, chunksize=5000)
     if visits.empty:
         raise ValueError("The uploaded export contains no usable recipient visits.")
+    app.logger.info(
+        "Chunked CSV parsed: normalized_visits=%s elapsed_seconds=%.2f",
+        len(visits), perf_counter() - started,
+    )
     return visits, digest
 
 
@@ -132,12 +158,10 @@ def _load_history(file_storage):
         app.logger.info("History cache hit; skipping CSV parse and calendar inference.")
         return _CACHE["visits"], _CACHE["calendar"]
 
-    raw = load_raw_export(file_storage.stream)
-    visits = collapse_to_visits(raw)
-    del raw
+    visits = load_visit_export(file_storage.stream, chunksize=5000)
     if visits.empty:
         raise ValueError("The uploaded export contains no usable recipient visits.")
-    calendar = infer_core_calendar(visits, CONFIG)
+    calendar = infer_core_calendar(visits, CONFIG, CALENDAR_OVERRIDES)
     _CACHE.update({"sha256": digest, "visits": visits, "calendar": calendar})
     app.logger.info(
         "Cumulative history parsed: visits=%s core_drives=%s elapsed_seconds=%.2f",
@@ -148,7 +172,7 @@ def _load_history(file_storage):
     return visits, calendar
 
 
-def _make_result(score, requested_date: date, meta: dict) -> dict:
+def _make_result(score, requested_date: date, meta: dict, new_features: pd.DataFrame) -> dict:
     if score.empty:
         raise ValueError("No previously observed recipients are available to score.")
 
@@ -167,6 +191,10 @@ def _make_result(score, requested_date: date, meta: dict) -> dict:
 
     expected_households = float(probabilities.sum())
     expected_people = float(score["expected_people_contribution"].sum())
+    predicted_new_households = float(
+        predict_from_json_artifact(NEW_RECIPIENT_MODEL, new_features)[0]
+    )
+    predicted_total_households = expected_households + predicted_new_households
     variance = float(np.sum(probabilities * (1.0 - probabilities)))
     sd = math.sqrt(max(variance, 0.0))
     lo80 = max(0.0, expected_households - 1.2816 * sd)
@@ -184,9 +212,14 @@ def _make_result(score, requested_date: date, meta: dict) -> dict:
         "drive_label": _drive_label(meta),
         "predicted_returning_households": round(expected_households),
         "predicted_returning_households_exact": round(expected_households, 1),
+        "predicted_new_households": round(predicted_new_households),
+        "predicted_new_households_exact": round(predicted_new_households, 1),
+        "predicted_total_households": round(predicted_total_households),
+        "predicted_total_households_exact": round(predicted_total_households, 1),
         "interval_low": round(lo80),
         "interval_high": round(hi80),
         "predicted_people": round(expected_people),
+        "new_model_trained_through": NEW_RECIPIENT_TRAINED_THROUGH,
         "known_recipients": int(len(score)),
         "active_180": int((score["days_since_last_any"] <= 180).sum()),
         "high_probability": int((probabilities >= 0.50).sum()),
@@ -260,7 +293,7 @@ def initialize():
             raise ValueError("The uploaded file must be a CSV export.")
 
         visits, digest = _parse_upload(upload)
-        calendar = infer_core_calendar(visits, CONFIG)
+        calendar = infer_core_calendar(visits, CONFIG, CALENDAR_OVERRIDES)
         summary = storage.initialize_history(visits, calendar, digest)
         app.logger.info(
             "Lifetime history initialized: recipients=%s visits=%s core_drives=%s elapsed_seconds=%.2f",
@@ -347,6 +380,10 @@ def forecast():
             score = build_scoring_frame_from_states(
                 state_rows, recent_counts, meta, previous_core_date
             )
+            drive_history = storage.fetch_drive_history()
+            new_features = build_future_new_recipient_features_from_history(
+                drive_history, meta, ANOMALIES
+            )
         else:
             upload = request.files.get("data_file")
             if upload is None or not upload.filename:
@@ -364,8 +401,11 @@ def forecast():
                     f"history ({latest_visit.isoformat()})."
                 )
             score = build_future_scoring_frame(visits, calendar, meta)
+            new_features = build_future_new_recipient_features(
+                visits, calendar, meta, ANOMALIES
+            )
 
-        result = _make_result(score, requested_date, meta)
+        result = _make_result(score, requested_date, meta, new_features)
         app.logger.info(
             "Forecast complete: drive_date=%s position=%s recipients=%s elapsed_seconds=%.2f",
             requested_date.isoformat(), position, result["known_recipients"],
@@ -399,6 +439,7 @@ def health():
         "status": "ok",
         "mode": "incremental-postgres" if storage.is_configured() else "pretrained-fast-scoring",
         "model_trained_through": TRAINED_THROUGH,
+        "new_recipient_model_trained_through": NEW_RECIPIENT_TRAINED_THROUGH,
     }
 
 
