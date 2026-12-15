@@ -6,6 +6,8 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import make_pipeline
 
+from .operations import annotate_drive_results
+
 DRIVE_FEATURES = [
     "second_drive", "toy", "backpack", "thanksgiving", "christmas",
     "month_sin", "month_cos", "year_index",
@@ -78,7 +80,10 @@ def fit_new_recipient_model(train: pd.DataFrame):
 
 
 def walk_forward_new_recipient_backtest(
-    panel: pd.DataFrame, start_date=None, min_training_drives: int = 12
+    panel: pd.DataFrame,
+    start_date=None,
+    min_training_drives: int = 12,
+    operational_events: pd.DataFrame | None = None,
 ):
     """One-step-ahead drive-count backtest; each drive uses only prior drives."""
     data = add_new_recipient_features(panel)
@@ -105,6 +110,7 @@ def walk_forward_new_recipient_backtest(
     result = pd.DataFrame(rows)
     if result.empty:
         raise ValueError("No eligible test drives.")
+    result = annotate_drive_results(result, operational_events)
     return result, {
         "test_drives": int(len(result)),
         "mae": float(result["abs_error"].mean()),
