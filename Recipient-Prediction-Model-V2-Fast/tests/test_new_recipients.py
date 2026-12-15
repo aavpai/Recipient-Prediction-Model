@@ -32,3 +32,35 @@ def test_new_recipient_lags_only_use_previous_drives():
     assert out.loc[1,"new_lag_1"] == 10
     assert out.loc[2,"new_lag_1"] == 20
     assert out.loc[2,"new_lag_2"] == 10
+
+
+def test_new_recipient_backtest_reports_seasonal_baseline(monkeypatch):
+    import numpy as np
+    from seva_model import new_recipients as module
+
+    class ConstantModel:
+        def predict(self, X):
+            return np.full(len(X), 12.0)
+
+    monkeypatch.setattr(module, "fit_new_recipient_model", lambda train: ConstantModel())
+    panel = pd.DataFrame([
+        {"date":date(2023,1,7),"position":1,"new_recipients":10},
+        {"date":date(2023,1,21),"position":2,"new_recipients":20},
+        {"date":date(2023,2,4),"position":1,"new_recipients":15},
+        {"date":date(2023,2,18),"position":2,"new_recipients":25},
+        {"date":date(2023,3,4),"position":1,"new_recipients":13},
+        {"date":date(2023,3,18),"position":2,"new_recipients":23},
+        {"date":date(2023,4,1),"position":1,"new_recipients":14},
+        {"date":date(2023,4,15),"position":2,"new_recipients":24},
+        {"date":date(2023,5,6),"position":1,"new_recipients":16},
+        {"date":date(2023,5,20),"position":2,"new_recipients":26},
+        {"date":date(2023,6,3),"position":1,"new_recipients":17},
+        {"date":date(2023,6,17),"position":2,"new_recipients":27},
+        {"date":date(2024,1,6),"position":1,"new_recipients":11},
+    ])
+    results, summary = module.walk_forward_new_recipient_backtest(
+        panel, start_date=date(2024,1,6), min_training_drives=12
+    )
+    assert results.iloc[0]["baseline_predicted_new_recipients"] == 10
+    assert "same_month_last_year_baseline_mae" in summary
+    assert "baseline_abs_error" in results.columns
