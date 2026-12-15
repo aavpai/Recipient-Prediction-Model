@@ -130,4 +130,4 @@ Outputs:
 
 The engine checks that actual returning recipients plus first-observed recipients equal the observed unique-recipient attendance for each test drive. A mismatch stops the backtest rather than silently reporting a total forecast.
 
-The first-observed recipient model is a research candidate, not yet production-ready. It must be compared against the seasonal baseline. In preliminary 2025–2026 walk-forward analysis, the prior-year/same-position baseline outperformed the current random-forest count model on new-recipient MAE, so the model should not be selected for production without further improvement.
+The first-observed recipient model currently uses Ridge regression (alpha=20), selected on 2025 chronological validation and evaluated on 2026. It outperformed both the random-forest challenger and the prior-year/same-position baseline on new-recipient MAE in the 45-drive development backtest. However, the integrated total-attendance forecast still needs prospective validation; on five Q4 drives, the seasonal baseline produced lower total MAE than Ridge because the returning-recipient model had large errors.
