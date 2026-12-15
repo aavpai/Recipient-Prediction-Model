@@ -17,7 +17,7 @@ from sklearn.metrics import (
 from .calendar import infer_core_calendar, load_overrides
 from .config import load_config
 from .features import FEATURES, build_training_panel
-from .io import collapse_to_visits, load_raw_export
+from .io import load_visits_chunked
 from .modeling import fit_operational_model
 from .operations import annotate_drive_results, load_operational_events
 
@@ -312,8 +312,7 @@ def main() -> None:
     args = parser.parse_args()
 
     config = load_config(args.config)
-    raw = load_raw_export(args.data)
-    visits = collapse_to_visits(raw)
+    visits = load_visits_chunked(args.data)
     overrides = load_overrides(args.calendar_overrides) if args.calendar_overrides else None
     calendar = infer_core_calendar(visits, config, overrides)
     panel = build_training_panel(visits, calendar)
