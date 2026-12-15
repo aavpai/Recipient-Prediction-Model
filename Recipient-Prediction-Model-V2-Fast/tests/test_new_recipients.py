@@ -42,7 +42,7 @@ def test_new_recipient_backtest_reports_seasonal_baseline(monkeypatch):
         def predict(self, X):
             return np.full(len(X), 12.0)
 
-    monkeypatch.setattr(module, "fit_new_recipient_model", lambda train: ConstantModel())
+    monkeypatch.setattr(module, "fit_new_recipient_model", lambda train, model_kind="ridge": ConstantModel())
     panel = pd.DataFrame([
         {"date":date(2023,1,7),"position":1,"new_recipients":10},
         {"date":date(2023,1,21),"position":2,"new_recipients":20},
@@ -67,3 +67,20 @@ def test_new_recipient_backtest_reports_seasonal_baseline(monkeypatch):
     assert results.iloc[0]["baseline_predicted_new_recipients"] == 10
     assert "same_month_last_year_baseline_mae" in summary
     assert "baseline_abs_error" in results.columns
+
+
+def test_new_recipient_model_rejects_unknown_model_kind():
+    import pytest
+    from seva_model.new_recipients import fit_new_recipient_model
+
+    train = pd.DataFrame({
+        column: [float(i + 1) for i in range(12)]
+        for column in ["new_recipients"] + [
+            "second_drive", "toy", "backpack", "thanksgiving", "christmas",
+            "month_sin", "month_cos", "year_index", "new_lag_1", "new_lag_2",
+            "new_lag_3", "new_mean_3", "new_mean_6",
+            "new_same_position_mean_6", "new_same_month_last_year",
+        ]
+    })
+    with pytest.raises(ValueError, match="model_kind"):
+        fit_new_recipient_model(train, model_kind="unknown")
