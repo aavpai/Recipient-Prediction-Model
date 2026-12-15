@@ -109,3 +109,25 @@ The October 24, 2026 event is especially informative: the usual reminder could n
 ## Large CSV ingestion
 
 The web application now reads exports in 50,000-row chunks, selecting only required columns. A temporary disk-backed SQLite staging table deduplicates tracking rows across chunk boundaries and collapses repeated recipient/date entries. Only the compact final visit table is loaded into memory. The upload stream is hashed in 1 MB chunks, and the application upload limit is 100 MB. The same chunked loader is used by the backtest and unified training commands.
+
+
+## Unified attendance backtest
+
+The integrated backtest evaluates returning-recipient and first-observed-recipient components on the same chronological drive dates, then sums them into a total-household forecast.
+
+Run:
+
+    python -m seva_model.unified_backtest \
+      --data "/path/to/Guest-Visit-Export.csv" \
+      --start-date 2025-01-01 \
+      --calendar-overrides config/drive_calendar_overrides.csv \
+      --operational-events config/operational_events.csv
+
+Outputs:
+
+- `outputs/unified_walk_forward_drives.csv` — one row per drive with component predictions, total prediction, actual totals, operational annotations, and reconciliation checks.
+- `outputs/unified_walk_forward_summary.json` — separate component metrics and combined total-attendance metrics, including a benchmark that replaces the new-recipient model with a prior-year/same-position seasonal baseline.
+
+The engine checks that actual returning recipients plus first-observed recipients equal the observed unique-recipient attendance for each test drive. A mismatch stops the backtest rather than silently reporting a total forecast.
+
+The first-observed recipient model is a research candidate, not yet production-ready. It must be compared against the seasonal baseline. In preliminary 2025–2026 walk-forward analysis, the prior-year/same-position baseline outperformed the current random-forest count model on new-recipient MAE, so the model should not be selected for production without further improvement.
