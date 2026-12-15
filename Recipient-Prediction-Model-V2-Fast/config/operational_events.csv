@@ -1,0 +1,4 @@
+date,event_code,reminder_status,communications_outage,traffic_control_failure,inventory_constraint,external_disruption_reported,notes
+2025-11-22,thanksgiving_external_disruption,unknown,0,0,0,1,"User-reported ICE activity associated with lower attendance; causal magnitude not independently established."
+2026-07-25,backpack_traffic_control_failure,unknown,0,1,1,0,"User reports traffic-control sign was knocked down, allowing more vehicles than intended; Seva came close to running out of food."
+2026-10-24,recipient_messaging_outage,not_sent,1,0,0,0,"User reports messaging system was down the day before, preventing the usual recipient reminder."

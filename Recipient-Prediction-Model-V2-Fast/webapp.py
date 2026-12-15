@@ -23,7 +23,7 @@ from seva_model.features import (
     build_future_scoring_frame,
     build_scoring_frame_from_states,
 )
-from seva_model.io import collapse_to_visits, load_raw_export
+from seva_model.io import load_visits_chunked
 
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config" / "drive_calendar.yaml"
@@ -32,7 +32,7 @@ MODEL_PATH = BASE_DIR / "models" / "seva_operational_model.joblib"
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_urlsafe(32)
 app.config.update(
-    MAX_CONTENT_LENGTH=50 * 1024 * 1024,
+    MAX_CONTENT_LENGTH=100 * 1024 * 1024,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "true").lower() == "true",
     SESSION_COOKIE_SAMESITE="Lax",
@@ -117,9 +117,7 @@ def _hash_upload(file_storage) -> str:
 def _parse_upload(file_storage):
     """Parse the required CSV fields after streaming the file hash."""
     digest = _hash_upload(file_storage)
-    raw = load_raw_export(file_storage.stream)
-    visits = collapse_to_visits(raw)
-    del raw
+    visits = load_visits_chunked(file_storage.stream)
     if visits.empty:
         raise ValueError("The uploaded export contains no usable recipient visits.")
     return visits, digest
@@ -132,9 +130,7 @@ def _load_history(file_storage):
         app.logger.info("History cache hit; skipping CSV parse and calendar inference.")
         return _CACHE["visits"], _CACHE["calendar"]
 
-    raw = load_raw_export(file_storage.stream)
-    visits = collapse_to_visits(raw)
-    del raw
+    visits = load_visits_chunked(file_storage.stream)
     if visits.empty:
         raise ValueError("The uploaded export contains no usable recipient visits.")
     calendar = infer_core_calendar(visits, CONFIG)
@@ -389,7 +385,7 @@ def forecast():
 @app.errorhandler(413)
 def too_large(_exc):
     return _render_home_error(
-        "That CSV is larger than the 50 MB upload limit. Export only the required Guest Visit columns if possible."
+        "That CSV is larger than the 100 MB upload limit. Export only the required Guest Visit columns if possible."
     ), 413
 
 

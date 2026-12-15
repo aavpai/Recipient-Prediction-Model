@@ -86,3 +86,8 @@ The app processes uploaded CSV files in memory and writes normalized records to 
 ## Temporary mode without PostgreSQL
 
 If DATABASE_URL is not configured, the dashboard can still score a forecast by uploading the cumulative/lifetime export each time. That mode does not retain history between requests and cannot use incremental updates.
+
+
+## Large CSV uploads
+
+The web app has a 100 MB request limit. CSV parsing uses 50,000-row chunks and a temporary SQLite staging database to deduplicate Visit IDs and recipient/date records on disk. The temporary staging file is deleted after parsing; only the reduced visit table is retained for model processing. This reduces peak memory use but does not remove all memory requirements for downstream history reconstruction or model training. Test larger exports on the deployed Render instance before relying on the 100 MB limit.
