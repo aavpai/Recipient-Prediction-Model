@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
+from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 
 from .operations import annotate_drive_results
@@ -64,18 +65,30 @@ def add_new_recipient_features(panel: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def fit_new_recipient_model(train: pd.DataFrame):
-    """Fit a deliberately shallow count model to the small drive-level sample."""
+def fit_new_recipient_model(train: pd.DataFrame, model_kind: str = "ridge"):
+    """Fit a regularized drive-level count model.
+
+    Ridge alpha=20 was selected using 2025 chronological validation and then
+    evaluated on 2026. Random forest remains available as a challenger.
+    """
     if len(train) < 12:
         raise ValueError("At least 12 historical drives are required.")
-    model = make_pipeline(
-        SimpleImputer(strategy="median", add_indicator=True),
-        RandomForestRegressor(
+    X = train[DRIVE_FEATURES].replace([np.inf, -np.inf], np.nan)
+    y = train["new_recipients"].astype(float)
+    if model_kind == "ridge":
+        estimator = Ridge(alpha=20.0)
+    elif model_kind == "random_forest":
+        estimator = RandomForestRegressor(
             n_estimators=120, max_depth=3, min_samples_leaf=4,
             max_features=0.8, random_state=42, n_jobs=1,
-        ),
+        )
+    else:
+        raise ValueError("model_kind must be 'ridge' or 'random_forest'.")
+    model = make_pipeline(
+        SimpleImputer(strategy="median", add_indicator=True),
+        estimator,
     )
-    model.fit(train[DRIVE_FEATURES], train["new_recipients"].astype(float))
+    model.fit(X, y)
     return model
 
 
@@ -84,6 +97,7 @@ def walk_forward_new_recipient_backtest(
     start_date=None,
     min_training_drives: int = 12,
     operational_events: pd.DataFrame | None = None,
+    model_kind: str = "ridge",
 ):
     """One-step-ahead drive-count backtest; each drive uses only prior drives."""
     data = add_new_recipient_features(panel)
@@ -95,7 +109,7 @@ def walk_forward_new_recipient_backtest(
         train = data.iloc[:i]
         if len(train) < min_training_drives:
             continue
-        model = fit_new_recipient_model(train)
+        model = fit_new_recipient_model(train, model_kind=model_kind)
         prediction = max(0.0, float(model.predict(data.loc[[i], DRIVE_FEATURES])[0]))
         same_year_prediction = row["new_same_month_last_year"]
         if pd.isna(same_year_prediction):
@@ -121,6 +135,7 @@ def walk_forward_new_recipient_backtest(
         raise ValueError("No eligible test drives.")
     result = annotate_drive_results(result, operational_events)
     return result, {
+        "model_kind": model_kind,
         "test_drives": int(len(result)),
         "mae": float(result["abs_error"].mean()),
         "rmse": float(np.sqrt(np.mean(result["error"] ** 2))),
