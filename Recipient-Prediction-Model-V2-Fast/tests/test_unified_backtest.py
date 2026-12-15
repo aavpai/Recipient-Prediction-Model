@@ -1,3 +1,5 @@
+from datetime import date
+
 import pandas as pd
 import pytest
 
@@ -24,7 +26,7 @@ def test_combined_forecast_adds_components_and_reconciles_to_attendance():
         "training_drives":75,
     }])
     attendance = pd.DataFrame([{
-        "date":"2026-10-24","attendance":296,"position":2,
+        "date":date(2026,10,24),"attendance":296,"position":2,
         "toy":0,"backpack":0,"thanksgiving":0,"christmas":0,
     }])
 
