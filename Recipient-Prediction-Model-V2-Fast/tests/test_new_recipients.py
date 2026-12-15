@@ -58,6 +58,9 @@ def test_new_recipient_backtest_reports_seasonal_baseline(monkeypatch):
         {"date":date(2023,6,17),"position":2,"new_recipients":27},
         {"date":date(2024,1,6),"position":1,"new_recipients":11},
     ])
+    panel["second_drive"] = (panel["position"] == 2).astype(int)
+    for column in ["toy", "backpack", "thanksgiving", "christmas"]:
+        panel[column] = 0
     results, summary = module.walk_forward_new_recipient_backtest(
         panel, start_date=date(2024,1,6), min_training_drives=12
     )
