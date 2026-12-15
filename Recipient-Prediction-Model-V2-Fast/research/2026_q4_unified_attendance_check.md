@@ -27,11 +27,11 @@ This is a limited chronological evaluation of the unified attendance components 
 
 | Component / method | MAE | RMSE | Mean bias |
 |---|---:|---:|---:|
-| Returning-recipient model | 55.65 | — | +22.7 |
-| New-recipient random forest | 20.71 | — | — |
-| New-recipient seasonal benchmark | 19.80 | — | — |
-| Combined total with random forest | 64.55 | 75.0 | +22.7 |
-| Combined total with seasonal benchmark | 55.26 | 65.0 | +41.8 |
+| Returning-recipient model | 55.65 | 69.29 | +23.2 |
+| New-recipient random forest | 20.71 | 25.32 | -0.5 |
+| New-recipient seasonal benchmark | 19.80 | 24.78 | +18.6 |
+| Combined total with random forest | 64.55 | 77.61 | +22.7 |
+| Combined total with seasonal benchmark | 55.26 | 69.74 | +41.8 |
 
 The seasonal benchmark outperformed the random-forest new-recipient component over these five drives. It also produced a lower combined total MAE (55.3 versus 64.6). This is a small five-drive sample and should not be generalized as a stable performance difference, but it means the random forest is not yet justified as the selected production new-recipient model.
 
