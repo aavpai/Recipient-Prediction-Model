@@ -97,14 +97,23 @@ def walk_forward_new_recipient_backtest(
             continue
         model = fit_new_recipient_model(train)
         prediction = max(0.0, float(model.predict(data.loc[[i], DRIVE_FEATURES])[0]))
+        same_year_prediction = row["new_same_month_last_year"]
+        if pd.isna(same_year_prediction):
+            same_year_prediction = row["new_same_position_mean_6"]
+        if pd.isna(same_year_prediction):
+            same_year_prediction = float(train["new_recipients"].mean())
+        baseline_prediction = max(0.0, float(same_year_prediction))
         actual = int(row["new_recipients"])
         rows.append({
             "date": row["date"].date().isoformat(),
             "position": int(row["position"]),
             "actual_new_recipients": actual,
             "predicted_new_recipients": prediction,
+            "baseline_predicted_new_recipients": baseline_prediction,
             "error": prediction - actual,
             "abs_error": abs(prediction - actual),
+            "baseline_error": baseline_prediction - actual,
+            "baseline_abs_error": abs(baseline_prediction - actual),
             "training_drives": int(len(train)),
         })
     result = pd.DataFrame(rows)
@@ -117,4 +126,7 @@ def walk_forward_new_recipient_backtest(
         "rmse": float(np.sqrt(np.mean(result["error"] ** 2))),
         "actual_total": int(result["actual_new_recipients"].sum()),
         "predicted_total": float(result["predicted_new_recipients"].sum()),
+        "same_month_last_year_baseline_mae": float(result["baseline_abs_error"].mean()),
+        "same_month_last_year_baseline_rmse": float(np.sqrt(np.mean(result["baseline_error"] ** 2))),
+        "same_month_last_year_baseline_bias": float(result["baseline_error"].mean()),
     }
