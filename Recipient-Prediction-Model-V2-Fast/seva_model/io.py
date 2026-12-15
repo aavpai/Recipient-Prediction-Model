@@ -241,10 +241,9 @@ def load_visits_chunked(
         """
         visits = pd.read_sql_query(query, conn)
         visits["date"] = pd.to_datetime(visits["date"]).dt.date
-        for column in [
-            "total_individuals", "kids", "adults", "seniors", "homeless"
-        ]:
+        for column in ["total_individuals", "kids", "adults", "seniors"]:
             visits[column] = visits[column].astype("int32")
+        visits["homeless"] = visits["homeless"].astype("int8")
         return visits.reset_index(drop=True)
     finally:
         conn.close()
