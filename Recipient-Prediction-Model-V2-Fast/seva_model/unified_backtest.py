@@ -40,18 +40,30 @@ def combine_component_results(
     ]
     ret_cols = [c for c in ret_cols if c in returning.columns]
     new_cols = [
-        "date", "predicted_new_recipients", "actual_new_recipients",
-        "abs_error", "training_drives",
+        "date", "predicted_new_recipients", "baseline_predicted_new_recipients",
+        "actual_new_recipients", "abs_error", "baseline_abs_error", "training_drives",
     ]
     new_cols = [c for c in new_cols if c in new.columns]
     new_rename = {
         "training_drives": "new_model_training_drives",
         "abs_error": "new_abs_error",
     }
+    new_rename["baseline_abs_error"] = "new_baseline_abs_error"
     combined = returning[ret_cols].merge(
         new[new_cols].rename(columns=new_rename),
         on="date", how="inner", validate="one_to_one",
     )
+    event_cols = [
+        "event_code", "reminder_status", "communications_outage",
+        "traffic_control_failure", "inventory_constraint",
+        "external_disruption_reported", "operational_notes",
+    ]
+    available_events = [c for c in event_cols if c in returning.columns]
+    if available_events:
+        combined = combined.merge(
+            returning[["date"] + available_events],
+            on="date", how="left", validate="one_to_one",
+        )
     attendance_cols = ["date", "attendance", "position", "toy", "backpack",
                        "thanksgiving", "christmas"]
     attendance_cols = [c for c in attendance_cols if c in attendance.columns]
@@ -65,6 +77,13 @@ def combine_component_results(
     )
     combined["actual_total"] = (
         combined["actual_returners"] + combined["actual_new_recipients"]
+    )
+    combined["baseline_predicted_total"] = (
+        combined["model_predicted_returners"] +
+        combined["baseline_predicted_new_recipients"]
+    )
+    combined["baseline_total_error"] = (
+        combined["baseline_predicted_total"] - combined["actual_total"]
     )
     combined["total_error"] = combined["predicted_total"] - combined["actual_total"]
     combined["total_abs_error"] = combined["total_error"].abs()
@@ -132,6 +151,9 @@ def run_unified_walk_forward_backtest(
         "returning_model": returning_summary["model"],
         "new_recipient_model": new_summary,
         "combined_total": _metrics(combined, "predicted_total", "actual_total"),
+        "combined_total_with_seasonal_new_recipient_baseline": _metrics(
+            combined, "baseline_predicted_total", "actual_total"
+        ),
         "actual_reconciliation": "passed",
         "interpretation": (
             "Total attendance is the sum of known-recipient returns and recipients "
