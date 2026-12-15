@@ -34,6 +34,12 @@ def combine_component_results(
     if missing := sorted(required_new - set(new.columns)):
         raise ValueError(f"New-recipient results missing columns: {missing}")
 
+    returning = returning.copy()
+    new = new.copy()
+    attendance = attendance.copy()
+    for frame in (returning, new, attendance):
+        frame["date"] = pd.to_datetime(frame["date"]).dt.strftime("%Y-%m-%d")
+
     ret_cols = [
         "date", "model_predicted_returners", "actual_returners",
         "model_abs_error", "training_through", "training_drives",
