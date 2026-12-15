@@ -37,6 +37,8 @@ def train_unified(data_path: str, config_path: str, overrides_path: str | None, 
         "returning_model": returning_model,
         "returning_features": FEATURES,
         "new_recipient_model": new_model,
+        "new_recipient_model_kind": "ridge",
+        "new_recipient_model_params": {"alpha": 20.0},
         "new_recipient_features": DRIVE_FEATURES,
         "new_recipient_definition": (
             "First observed in the available export on a core distribution date; "
