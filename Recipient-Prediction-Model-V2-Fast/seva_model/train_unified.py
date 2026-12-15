@@ -9,7 +9,7 @@ import joblib
 from .calendar import infer_core_calendar, load_overrides
 from .config import load_config
 from .features import build_training_panel, FEATURES
-from .io import load_raw_export, collapse_to_visits
+from .io import load_visits_chunked
 from .modeling import fit_operational_model
 from .new_recipients import (
     build_new_recipient_panel, add_new_recipient_features,
@@ -18,9 +18,7 @@ from .new_recipients import (
 
 
 def train_unified(data_path: str, config_path: str, overrides_path: str | None, output_path: str):
-    raw = load_raw_export(data_path)
-    visits = collapse_to_visits(raw)
-    del raw
+    visits = load_visits_chunked(data_path)
     config = load_config(config_path)
     overrides = load_overrides(overrides_path) if overrides_path else None
     calendar = infer_core_calendar(visits, config, overrides)
