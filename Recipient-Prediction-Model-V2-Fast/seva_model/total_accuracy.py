@@ -54,7 +54,8 @@ CONTEXT_FEATURES = [
 ]
 
 
-def build_total_features(visits: pd.DataFrame, calendar: pd.DataFrame) -> pd.DataFrame:
+def build_total_features(visits: pd.DataFrame, calendar: pd.DataFrame,
+                         future_meta: dict | None = None) -> pd.DataFrame:
     """Actuals are independently counted; current-day visits cannot enter features."""
     visits, calendar = visits.copy(), calendar.copy()
     for frame in (visits, calendar):
@@ -73,6 +74,18 @@ def build_total_features(visits: pd.DataFrame, calendar: pd.DataFrame) -> pd.Dat
     if not set(history["date"]).issubset(visits["date"]):
         raise ValueError("Calendar dates must be observed.")
 
+    if future_meta is not None:
+        upcoming = pd.Timestamp(future_meta["date"]).date()
+        position = int(future_meta["position"])
+        if position not in (1, 2) or upcoming <= max(visits["date"]) or upcoming <= max(history["date"]):
+            raise ValueError("Future context must be after all observed visits and core drives.")
+        # The future row supplies schedule information only. Its outcome remains unknown.
+        future = {"date": upcoming, "position": position,
+                  "actual_returners": np.nan, "new_recipients": np.nan, "actual_total": np.nan,
+                  **{key: int(future_meta.get(key, 0)) for key in CALENDAR_FEATURES[:5]}}
+        if future["second_drive"] != position - 1:
+            raise ValueError("Invalid future drive position.")
+        history = pd.concat([history, pd.DataFrame([future])], ignore_index=True)
     rows = []
     for i, row in history.iterrows():
         d = row.date

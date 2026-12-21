@@ -22,6 +22,13 @@
     </header>
 
     <main>
+      {% if planning_enabled %}
+        <section class="panel">
+          <h2>Experimental inventory planning</h2>
+          <p>Compare total attendance estimates, contingency capacity and recorded forecast results.</p>
+          <a href="{{ url_for('planning_dashboard') }}">Open planning dashboard</a>
+        </section>
+      {% endif %}
       {% if error %}
         <div class="alert error">{{ error }}</div>
       {% endif %}
