@@ -93,3 +93,10 @@ footer { color: #98a2b3; font-size: 13px; padding: 28px 4px 0; }
 .login-shell h1 { font-size: clamp(34px, 5vw, 48px); }
 .alert.error p { margin: 0 0 8px; }
 .alert.error p:last-child { margin-bottom: 0; }
+
+.planning-table-wrap { overflow-x: auto; }
+.planning-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.planning-table th,.planning-table td { border-bottom: 1px solid var(--line); text-align: right; padding: 12px 10px; white-space: nowrap; }
+.planning-table th:first-child,.planning-table td:first-child { text-align:left; }
+.confirmation { justify-content: center; }
+.confirmation input[type=checkbox] { width:auto; margin-right:.4rem; }
