@@ -15,7 +15,7 @@ This is a limited chronological evaluation of the unified attendance components 
 
 ## Drive-level results
 
-| Drive | Returning predicted | Returning actual | New predicted (RF) | New seasonal benchmark | New actual | Total predicted (RF) | Total predicted (benchmark) | Total actual |
+| Drive | Returning predicted | Returning actual | New predicted (Ridge) | New seasonal benchmark | New actual | Total predicted (Ridge) | Total predicted (benchmark) | Total actual |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | 2026-10-10 | 372.5 | 356 | 50.4 | 48 | 33 | 422.9 | 420.5 | 389 |
 | 2026-10-24 | 382.5 | 247 | 54.0 | 46 | 49 | 436.5 | 428.5 | 296 |
@@ -43,7 +43,7 @@ This pattern is consistent with reminders affecting realized attendance among es
 
 ## Interpretation of Thanksgiving 2026
 
-The first-observed model predicted 84.8 for November 21, while 132 were observed. The prior-year seasonal benchmark predicted 144. The user reports that the November 2025 Thanksgiving distribution was affected by ICE activity. The 2025 count is retained as an observed data point but annotated as a disruption; neither model currently estimates an ICE-related or reminder-related causal effect.
+The Ridge first-observed model predicted 90.6 for November 21, while 132 were observed. The prior-year seasonal benchmark predicted 144. The user reports that the November 2025 Thanksgiving distribution was affected by ICE activity. The 2025 count is retained as an observed data point but annotated as a disruption; neither model currently estimates an ICE-related or reminder-related causal effect.
 
 ## Decisions
 
@@ -58,7 +58,7 @@ The first-observed model predicted 84.8 for November 21, while 132 were observed
 
 The first-observed recipient model was compared using chronological selection:
 
-- Ridge alpha candidates were compared using 2025 drives only. Alpha=20 had the lowest 2025 MAE among the tested candidates (24.59).
+- Ridge alpha candidates were compared using 2025 drives only (2026 outcomes had already been inspected during development). Alpha=20 had the lowest 2025 MAE among the tested candidates (24.59).
 - With alpha fixed at 20, the 2026 chronological test MAE was 19.88, compared with 22.85 for the prior-year/same-position baseline and 25.85 for the random forest.
 - Across all 45 test drives in 2025–2026, Ridge MAE was 22.18, the seasonal baseline MAE was 24.77, and random forest MAE was 27.85.
 
