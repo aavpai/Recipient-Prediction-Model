@@ -17,8 +17,9 @@ from sklearn.metrics import (
 from .calendar import infer_core_calendar, load_overrides
 from .config import load_config
 from .features import FEATURES, build_training_panel
-from .io import collapse_to_visits, load_raw_export
+from .io import load_visits_chunked
 from .modeling import fit_operational_model
+from .operations import annotate_drive_results, load_operational_events
 
 
 def _probability_metrics(y: np.ndarray, probabilities: np.ndarray) -> dict:
@@ -147,6 +148,7 @@ def run_walk_forward_backtest(
     end_date: date | None = None,
     min_training_drives: int = 12,
     model_trainer=fit_operational_model,
+    operational_events: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict, pd.DataFrame]:
     """Backtest one drive at a time, training only on earlier drives.
 
@@ -236,7 +238,7 @@ def run_walk_forward_backtest(
             "min_training_drives, or check the inferred drive calendar."
         )
 
-    drive_results = pd.DataFrame(drive_rows)
+    drive_results = annotate_drive_results(pd.DataFrame(drive_rows), operational_events)
     y = np.concatenate(pooled_actual)
     model_p = np.concatenate(pooled_model_probability)
     baseline_p = np.concatenate(pooled_baseline_probability)
@@ -267,6 +269,12 @@ def run_walk_forward_backtest(
         "test_drives": int(len(drive_results)),
         "first_test_drive": str(drive_results["date"].iloc[0]),
         "last_test_drive": str(drive_results["date"].iloc[-1]),
+        "documented_anomaly_drives": int((drive_results["event_code"] != "").sum()),
+        "operational_context_policy": (
+            "Operational event annotations are attached to evaluation outputs only; "
+            "they are not model predictors because the current history contains too few "
+            "documented reminder outages to estimate a stable effect."
+        ),
         "model": model_summary,
         "baseline": baseline_summary,
         "privacy": (
@@ -297,23 +305,25 @@ def main() -> None:
     parser.add_argument("--start-date", default="2025-01-01")
     parser.add_argument("--end-date", default=None)
     parser.add_argument("--min-training-drives", type=int, default=12)
+    parser.add_argument("--operational-events", default="config/operational_events.csv")
     parser.add_argument("--drive-output", default="outputs/walk_forward_drive_results.csv")
     parser.add_argument("--summary-output", default="outputs/walk_forward_summary.json")
     parser.add_argument("--calibration-output", default="outputs/walk_forward_calibration.csv")
     args = parser.parse_args()
 
     config = load_config(args.config)
-    raw = load_raw_export(args.data)
-    visits = collapse_to_visits(raw)
+    visits = load_visits_chunked(args.data)
     overrides = load_overrides(args.calendar_overrides) if args.calendar_overrides else None
     calendar = infer_core_calendar(visits, config, overrides)
     panel = build_training_panel(visits, calendar)
+    operational_events = load_operational_events(args.operational_events)
 
     drive_results, summary, calibration = run_walk_forward_backtest(
         panel=panel,
         start_date=date.fromisoformat(args.start_date),
         end_date=date.fromisoformat(args.end_date) if args.end_date else None,
         min_training_drives=args.min_training_drives,
+        operational_events=operational_events,
     )
     summary["calendar"] = {
         "core_drives": int(len(calendar)),

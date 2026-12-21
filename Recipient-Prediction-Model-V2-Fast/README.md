@@ -96,3 +96,38 @@ No Guest IDs or recipient-level predictions are exported. **Never commit the rea
 The fixed historical calendar override prevents event classification from changing based on observed attendance during the backtest. It excludes the 2024-12-14 mini-drive. The June 2025 export contains only one Saturday distribution and is omitted pending schedule verification. Update the override file when confirmed drive dates become available.
 
 The default backtest begins in 2025 and requires at least 12 earlier core drives for training. Use `--min-training-drives` to change that threshold.
+
+
+## Operational disruptions and reminder data
+
+The event register at `config/operational_events.csv` records documented drive-level disruptions. It currently includes the reported November 2025 Thanksgiving external disruption, July 2026 traffic-control failure and inventory risk, and October 24, 2026 recipient-messaging outage.
+
+These fields are attached to historical backtest outputs for stratified error analysis. They are **not yet used as model predictors**: there is only one documented reminder outage, which is insufficient to estimate a reliable reminder effect. Do not infer that a reminder was sent on dates marked unknown. Future operations should record, for every drive, eligible message count, sent count, delivery/failure count, send timestamp, and outage status. Aggregate counts should be preferred to storing phone numbers or message contents in the model dataset.
+
+The October 24, 2026 event is especially informative: the usual reminder could not be sent the day before. Its observed attendance shortfall is consistent with reminders affecting realized attendance, but one event cannot establish the causal effect or the share of recipients who depend on reminders.
+
+## Large CSV ingestion
+
+The web application now reads exports in 50,000-row chunks, selecting only required columns. A temporary disk-backed SQLite staging table deduplicates tracking rows across chunk boundaries and collapses repeated recipient/date entries. Only the compact final visit table is loaded into memory. The upload stream is hashed in 1 MB chunks, and the application upload limit is 100 MB. The same chunked loader is used by the backtest and unified training commands.
+
+
+## Unified attendance backtest
+
+The integrated backtest evaluates returning-recipient and first-observed-recipient components on the same chronological drive dates, then sums them into a total-household forecast.
+
+Run:
+
+    python -m seva_model.unified_backtest \
+      --data "/path/to/Guest-Visit-Export.csv" \
+      --start-date 2025-01-01 \
+      --calendar-overrides config/drive_calendar_overrides.csv \
+      --operational-events config/operational_events.csv
+
+Outputs:
+
+- `outputs/unified_walk_forward_drives.csv` — one row per drive with component predictions, total prediction, actual totals, operational annotations, and reconciliation checks.
+- `outputs/unified_walk_forward_summary.json` — separate component metrics and combined total-attendance metrics, including a benchmark that replaces the new-recipient model with a prior-year/same-position seasonal baseline.
+
+The engine checks that actual returning recipients plus first-observed recipients equal the observed unique-recipient attendance for each test drive. A mismatch, missing or duplicate drive date, non-finite forecast, or mismatch between component date sets stops the backtest rather than silently dropping drives. At least 12 training drives are required. Use independently recorded calendar dates; attendance-inferred dates are rejected by default because they introduce outcome-based selection. For exploratory evaluation only, pass `--allow-inferred-calendar`; the summary marks that limitation.
+
+The first-observed recipient model currently uses Ridge regression (alpha=20), selected on 2025 chronological validation and evaluated on 2026. It outperformed both the random-forest challenger and the prior-year/same-position baseline on new-recipient MAE in the 45-drive development backtest. However, the integrated total-attendance forecast still needs prospective validation; on five Q4 drives, the seasonal baseline produced lower total MAE than Ridge because the returning-recipient model had large errors.

@@ -84,3 +84,43 @@ def test_walk_forward_skips_dates_without_enough_training_history():
         dates[3].isoformat(),
     ]
     assert summary["first_test_drive"] == dates[2].isoformat()
+
+
+
+def test_operational_anomaly_annotations_do_not_change_forecast_values(tmp_path):
+    from seva_model.operations import annotate_drive_results, load_operational_events
+
+    event_file = tmp_path / "events.csv"
+    event_file.write_text(
+        "date,event_code,reminder_status,communications_outage,traffic_control_failure,inventory_constraint,external_disruption_reported,notes\n"
+        "2026-10-24,recipient_messaging_outage,not_sent,1,0,0,0,Reminder was not sent\n",
+        encoding="utf-8",
+    )
+    events = load_operational_events(event_file)
+    drives = pd.DataFrame([{
+        "date": "2026-10-24",
+        "model_predicted_returners": 382.0,
+        "actual_returners": 247,
+    }])
+    annotated = annotate_drive_results(drives, events)
+
+    assert annotated.loc[0, "reminder_status"] == "not_sent"
+    assert annotated.loc[0, "communications_outage"] == 1
+    assert annotated.loc[0, "model_predicted_returners"] == 382.0
+    assert annotated.loc[0, "actual_returners"] == 247
+    assert "guest_id" not in annotated.columns
+
+
+def test_operational_event_registry_rejects_duplicate_dates(tmp_path):
+    from seva_model.operations import load_operational_events
+
+    event_file = tmp_path / "events.csv"
+    row = "2026-10-24,recipient_messaging_outage,not_sent,1,0,0,0,Reminder was not sent"
+    event_file.write_text(
+        "date,event_code,reminder_status,communications_outage,traffic_control_failure,inventory_constraint,external_disruption_reported,notes\n"
+        + row + "\n" + row + "\n",
+        encoding="utf-8",
+    )
+    import pytest
+    with pytest.raises(ValueError, match="at most one row"):
+        load_operational_events(event_file)
