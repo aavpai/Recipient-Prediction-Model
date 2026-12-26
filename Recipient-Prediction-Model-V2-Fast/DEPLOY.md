@@ -91,3 +91,30 @@ If DATABASE_URL is not configured, the dashboard can still score a forecast by u
 ## Large CSV uploads
 
 The web app has a 100 MB request limit. CSV parsing uses 50,000-row chunks and a temporary SQLite staging database to deduplicate Visit IDs and recipient/date records on disk. The temporary staging file is deleted after parsing; only the reduced visit table is retained for model processing. This reduces peak memory use but does not remove all memory requirements for downstream history reconstruction or model training. Test larger exports on the deployed Render instance before relying on the 100 MB limit.
+
+## Experimental total attendance planning (opt-in)
+
+The existing returning-recipient dashboard continues to work unchanged. The separate /planning page is disabled by default. It compares a contextual ensemble with the unified reference model, records one forecast per future drive in private PostgreSQL, and shows observed attendance and planning shortfalls after imports. No live training occurs in a web request.
+
+### Before enabling
+
+1. Confirm the private database has the latest completed drive imported. Confirm all core dates and positions in config/drive_calendar_overrides.csv (or a separate trusted private calendar override path). Incremental drive imports contribute their recorded dates and positions automatically. Unregistered later drive-weekday visits and inferred calendars stop planning.
+2. On a trusted private training machine with the same scikit-learn version as Render, install requirements and train a model **outside the Git checkout**. For the existing database, use the administrator's authorized private connection and the same schedule as the app:
+
+   ```bash
+   OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 python -m seva_model.planning \
+     --from-db \
+     --calendar-overrides config/drive_calendar_overrides.csv \
+     --calibration "/private/total_accuracy_drives.csv" \
+     --output "/private/models/planning-2026-12-21.joblib"
+   ```
+
+   Alternatively pass --data "/private/latest-lifetime-export.csv" instead of --from-db, with complete confirmed drive overrides matching the saved private history. --calibration is optional: without historical errors, the forecast begins with zero bias adjustment and a 30-household minimum contingency. The calibration file is the private aggregate output of the research CLI, not a public download. Do not copy recipient exports, fitted models, drive-level outputs, or credentials to GitHub. The CLI refuses to overwrite or create artifacts within the Git checkout.
+3. Install the trusted output file on the private Render host (e.g. an authorized persistent-disk directory or a separately managed private model delivery mechanism). Do not use a public model URL or upload an untrusted joblib. Set **SEVA_PLANNING_MODEL_PATH** to the private local file path and **SEVA_EXPERIMENTAL_PLANNING=true**; optionally SEVA_PLANNING_CALENDAR_PATH to the same trusted override file used for training. The flag defaults off. Render hosting permissions and persistence must be confirmed; no particular plan or private transfer mechanism is assumed.
+4. Test with synthetic history first on a private staging instance. Verify login, upcoming-only recording, duplicate protection, later actual counts and fallback. Before any real forecast, confirm the training cutoff and latest import.
+
+After each completed distribution, use the original dashboard's import form. Retrain the private artifact against the updated snapshot and point the app at the new file. Planning fails closed rather than scoring from a stale model. A changing model artifact retains a fixed candidate algorithm; the prospective ledger stores the model version, training snapshot fingerprint, issue timestamp and aggregate forecast. The first forecast per date remains immutable through normal application actions; staff cannot overwrite it from the dashboard. Actual attendance is joined from imported completed drives. Conflicting positions must be corrected through a separately controlled process.
+
+The reserve uses the higher empirical 90th percentile of historical/prospective positive shortfalls (at least 12 records), rounded up to five households, with a default minimum of 30. Staff may increase that minimum. It is a provisional planning rule, not a validated prediction interval. Use the dashboard to prepare sufficient food and staffing, never to cap attendance or restrict food eligibility. The prior development results were repeatedly inspected; prospective metrics, not those historical values, determine future model promotion.
+
+Disable the flag to roll back the planning interface without deleting private forecast records or affecting the existing returning-recipient forecast.
