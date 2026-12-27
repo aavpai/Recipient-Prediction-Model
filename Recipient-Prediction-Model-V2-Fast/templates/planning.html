@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Seva · Inventory planning</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<div class="page-shell">
+  <header class="site-header">
+    <div><div class="eyebrow">SEVA DATA PROJECT</div>
+      <h1>Inventory planning</h1><p class="subtitle">Experimental total attendance forecast for food and staffing preparation.</p>
+    </div>
+    <div class="action-row"><a href="{{ url_for('home') }}">Returning-recipient forecast</a>
+      <form action="{{ url_for('logout') }}" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="secondary-button">Sign out</button></form>
+    </div>
+  </header>
+  {% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
+  {% if ready %}
+  <section class="panel">
+    <div class="section-heading"><div><h2>Record a future-drive forecast</h2>
+      <p>One forecast per drive is saved before the distribution. Import the latest completed drive and refresh the private training artifact first.</p></div></div>
+    <form action="{{ url_for('planning_dashboard') }}" method="post" class="forecast-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="field"><span>Upcoming distribution date</span><input type="date" name="drive_date" min="{{ today }}" required></label>
+      <label class="field"><span>Drive position</span><select name="drive_position"><option value="1">Drive 1 — regular</option><option value="2">Drive 2 — TEFAP / extra food</option></select></label>
+      <label class="field"><span>Minimum additional households to prepare for</span><input name="minimum_reserve" type="number" min="30" max="10000" value="30" required></label>
+      <label class="field confirmation"><span><input type="checkbox" name="confirmed_history" value="yes" required> I have imported the latest completed drive.</span></label>
+      <div class="action-row span-2"><button type="submit">Generate and record</button></div>
+    </form>
+  </section>
+  {% endif %}
+  {% if result %}
+  <section class="result-section">
+    <div class="result-header"><div><h2>{{ result.drive_date }}</h2><p>Training history through {{ result.trained_through }} · Drive {{ result.position }}</p></div><div class="status-pill">Recorded</div></div>
+    <div class="metric-grid">
+      <article class="metric-card primary-card"><div class="metric-label">Expected attendance</div><div class="metric-value">{{ result.expected_total | round | int }}</div><div class="metric-foot">Households · experimental</div></article>
+      <article class="metric-card"><div class="metric-label">Prepare for at least</div><div class="metric-value">{{ result.planning_capacity }}</div><div class="metric-foot">{{ result.reserve }} extra households</div></article>
+      <article class="metric-card"><div class="metric-label">Unified reference estimate</div><div class="metric-value">{{ result.reference_total | round | int }}</div><div class="metric-foot">Returning + first-observed</div></article>
+      <article class="metric-card"><div class="metric-label">Prospective outcomes in calibration</div><div class="metric-value">{{ result.prospective_count }}</div><div class="metric-foot">{{ result.calibration_count }} total prior error records</div></article>
+    </div>
+    <section class="panel">
+      <h3>How the estimate was formed</h3>
+      <div class="bucket-list">
+        <div class="bucket-row"><span>Contextual returning component</span><strong>{{ result.contextual_returners | round | int }}</strong></div>
+        <div class="bucket-row"><span>Seasonal first-observed component</span><strong>{{ result.seasonal_new | round | int }}</strong></div>
+        <div class="bucket-row"><span>Separate direct total forecast</span><strong>{{ result.direct_total | round | int }}</strong></div>
+        <div class="bucket-row"><span>Combined raw ensemble (equal blend)</span><strong>{{ result.base_total | round | int }}</strong></div>
+        <div class="bucket-row"><span>Prior same-position error adjustment</span><strong>{{ "%+.1f" | format(result.position_adjustment) }}</strong></div>
+      </div>
+      <p class="muted">Components are shown before blending; they are not a breakdown of the calibrated total. Reserve method: {{ result.reserve_method }}. This is not a validated coverage interval or an attendance cap; staff can prepare more.</p>
+    </section>
+  </section>
+  {% endif %}
+  <section class="panel">
+    <h2>Recorded forecasts</h2>
+    <p>Actual attendance appears after the completed drive has been imported. Forecasts are not overwritten.</p>
+    {% if metrics %}
+    <div class="metric-grid">
+      <article class="metric-card"><div class="metric-label">Completed forecasts</div><div class="metric-value">{{ metrics.n }}</div></article>
+      <article class="metric-card"><div class="metric-label">Experimental MAE</div><div class="metric-value compact">{{ metrics.mae | round(1) }}</div></article>
+      <article class="metric-card"><div class="metric-label">Reference MAE</div><div class="metric-value compact">{{ metrics.reference_mae | round(1) }}</div></article>
+      <article class="metric-card"><div class="metric-label">Attendance exceeded capacity</div><div class="metric-value">{{ metrics.capacity_shortfalls }}</div><div class="metric-foot">{{ metrics.underpredictions }} point underpredictions</div></article>
+    </div>
+    {% endif %}
+    {% if records %}
+    <div class="planning-table-wrap">
+      <table class="planning-table">
+        <thead><tr><th>Date</th><th>Expected</th><th>Capacity</th><th>Reference</th><th>Actual</th><th>Absolute error</th></tr></thead>
+        <tbody>{% for record in records %}<tr><td>{{ record.drive_date }}</td><td>{{ record.payload.expected_total | round | int }}</td><td>{{ record.payload.planning_capacity }}</td><td>{{ record.payload.reference_total | round | int }}</td>
+          <td>{% if record.position_mismatch %}Position mismatch{% elif record.actual_total is not none %}{{ record.actual_total }}{% else %}Pending{% endif %}</td>
+          <td>{% if record.actual_total is not none %}{{ (record.payload.expected_total - record.actual_total) | abs | round(1) }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% else %}<p class="muted">No forecasts recorded yet.</p>{% endif %}
+  </section>
+  <section class="method-note"><strong>Important:</strong> Use forecasts to prepare food and staffing, never to determine eligibility, turn people away or cap distribution. Historical accuracy is not guaranteed on future drives.</section>
+</div>
+</body>
+</html>
