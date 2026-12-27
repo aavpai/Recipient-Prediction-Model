@@ -44,6 +44,49 @@ def returning_count(h,target):
     groups=target.groupby(['state','drive_position','event'],observed=True).size()
     return float(sum(n*rate_for(history,state,pos,event) for (state,pos,event),n in groups.items()))
 
+STATE_NAMES = ['recently_observed','reactivated','long_dormant','dormant','consistent','intermittent']
+
+
+def stream_cohort(visits, calendar, future_meta=None):
+    """Build exact historical cohort sufficient statistics in bounded memory.
+
+    Each known guest receives one opportunity per confirmed drive; first-seen
+    households at that drive enter the state after scoring. Keep only six lag bits
+    and the previous panel-row miss count, matching with_states(). No guest-level
+    training panel is materialized.
+    """
+    first = visits.groupby('guest_id', sort=False).date.min()
+    ids = pd.Index(first.index)
+    earliest = pd.to_datetime(first).to_numpy(dtype='datetime64[D]')
+    n = len(ids)
+    opp = np.zeros(n, dtype=np.int32); misses = opp.copy()
+    previous_misses = np.full(n, -1, dtype=np.int32)
+    prev_att = np.zeros(n, dtype=np.int8); bits = np.zeros(n, dtype=np.uint8)
+    bit_count = np.array([int(k).bit_count() for k in range(64)])
+    attendees = {d: ids.get_indexer(g.guest_id) for d,g in visits.groupby('date',sort=False)}
+    history=[]; target=None
+    for meta in [*calendar.sort_values('date').to_dict('records'), *([future_meta] if future_meta else [])]:
+        d = meta['date']; known = earliest < np.datetime64(d, 'D'); new = earliest == np.datetime64(d,'D')
+        ix = np.flatnonzero(known); pos=int(meta['position']); event=next((e for e in EVENTS if meta.get(e,0)), 'ordinary')
+        bits[ix]=((bits[ix]<<1)|prev_att[ix])&63
+        state = np.select([opp[ix]<=3,(prev_att[ix]==1)&(previous_misses[ix]>=6),misses[ix]>=12,misses[ix]>=6,bit_count[bits[ix]]>=3], [0,1,2,3,4],default=5)
+        eligible=np.bincount(state,minlength=6)
+        if future_meta is not None and d==future_meta['date']:
+            target=(pos,event,eligible);break
+        attended=np.zeros(n,dtype=bool); attended[attendees.get(d,[])]=True
+        hit=np.bincount(state,weights=attended[ix].astype(int),minlength=6)
+        for k in range(6):
+            if eligible[k]:history.append(dict(date=d,drive_position=pos,event=event,state=STATE_NAMES[k],attended=int(hit[k]),eligible=int(eligible[k]),rate=hit[k]/eligible[k]))
+        previous_misses[ix]=misses[ix];opp[ix]+=1;misses[ix]=np.where(attended[ix],0,misses[ix]+1);prev_att[ix]=attended[ix]
+        opp[new]=1;misses[new]=0;prev_att[new]=1
+    return pd.DataFrame(history),target
+
+
+def stream_returning_count(cohort,target):
+    pos,event,eligible=target
+    return float(sum(int(n)*rate_for(cohort,state,pos,event) for state,n in zip(STATE_NAMES,eligible) if n))
+
+
 def first_observed_growth(history,row):
     same=history[history.position.eq(row.position)]
     matched=same[same.date.map(lambda d:d.year==row.date.year-1 and d.month==row.date.month)]
@@ -79,7 +122,7 @@ def direct_count(history,row,econ,issue_date):
 def validated_seed(path,aggregate):
     # Trusted locally configured archive; never accept a user upload. Reconcile
     # actuals, model identity, exact position and historical calibration formula.
-    t=pd.read_csv(path);required={'date','context','model','pos','actual','raw','total_pred'}
+    t=path.copy() if isinstance(path,pd.DataFrame) else pd.read_csv(path);required={'date','context','model','pos','actual','raw','total_pred'}
     if not required.issubset(t):raise ValueError('Invalid candidate calibration file.')
     t=t[t.context.eq('unemployment_plus30')&t.model.eq('growth_seasonal')].copy();t['date']=pd.to_datetime(t.date,errors='raise').dt.date;t=t.sort_values('date')
     if len(t)<12 or t.date.duplicated().any() or not set(t.date).issubset(aggregate.date):raise ValueError('Calibration dates do not match private history.')
@@ -92,20 +135,20 @@ def validated_seed(path,aggregate):
         rows.append(dict(date=str(r.date),position=int(r.pos),base_total=float(r.raw),expected_total=float(r.total_pred),actual_total=int(r.actual),source='historical development'))
     return rows
 
-def forecast_candidate(visits,calendar,meta,econ,calibration_path,issue_date,minimum_reserve=30):
+def forecast_candidate(visits,calendar,meta,econ,calibration_path,issue_date,minimum_reserve=30,prospective=()):
     future=meta['date']
     if future<=issue_date or future<=max(visits.date) or issue_date<max(visits.date):raise ValueError('Choose a future distribution date after the imported history and issue date.')
     if future>issue_date+pd.Timedelta(days=45):raise ValueError('Preview drives within the next 45 days.')
     if int(meta['position']) not in (1,2):raise ValueError('Invalid drive position.')
     agg=build_total_features(visits,calendar,future_meta=meta);history=agg.iloc[:-1];row=agg.iloc[-1]
     seed=validated_seed(calibration_path,history)
-    panel=build_training_panel(visits,calendar);up=build_future_scoring_frame(visits,calendar,meta)
-    if up.empty:raise ValueError('No previously observed households.')
-    state=with_states(pd.concat([panel,up],ignore_index=True));cohort=cohort_table(state)
-    ret=returning_count(cohort,state[state.date.eq(future)])
+    cohort,target=stream_cohort(visits,calendar,meta)
+    if target is None or not target[2].sum():raise ValueError('No previously observed households.')
+    ret=stream_returning_count(cohort,target)
     new,seasonal,growth=first_observed_growth(history,row)
     direct,u,month,release=direct_count(history,row,econ,issue_date)
     base=.5*(ret+new)+.5*direct
     if not np.isfinite([ret,new,direct,base]).all() or min(ret,new,direct,base)<0:raise ValueError('Invalid candidate count.')
-    c=apply_planning_calibration(base,int(meta['position']),seed,minimum_reserve)
+    from .planning import calibration_rows
+    c=apply_planning_calibration(base,int(meta['position']),calibration_rows(seed,list(prospective),future),minimum_reserve)
     return dict(version=VERSION,drive_date=str(future),position=int(meta['position']),issued_on=str(issue_date),trained_through=str(max(visits.date)),snapshot=snapshot_fingerprint(visits,calendar),returning=ret,first_observed=new,seasonal_new=seasonal,growth_factor=growth,direct_total=direct,base_total=base,unemployment=u,unemployment_month=month,unemployment_release=release,**c)

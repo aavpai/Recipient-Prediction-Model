@@ -297,7 +297,7 @@ def update():
             "Incremental drive imported: date=%s position=%s attendees=%s elapsed_seconds=%.2f",
             drive_date.isoformat(), position, summary["attendees"], perf_counter() - started,
         )
-        return redirect(url_for("home"))
+        return redirect(url_for("candidate_v2_dashboard" if candidate_v2_enabled() else "home"))
     except Exception as exc:
         app.logger.exception("Incremental drive import failed.")
         return _render_home_error(str(exc)), 400
@@ -445,46 +445,72 @@ def planning_dashboard():
 
 
 def candidate_v2_enabled():
-    return os.environ.get("SEVA_CANDIDATE_V2_PREVIEW", "").lower() == "true"
+    return any(os.environ.get(k, "").lower() == "true" for k in ("SEVA_CANDIDATE_V2_ENABLED", "SEVA_CANDIDATE_V2_PREVIEW"))
+
+
+def candidate_record_enabled():
+    return os.environ.get("SEVA_CANDIDATE_V2_RECORD", "").lower() == "true"
 
 
 @app.route("/candidate-v2", methods=["GET", "POST"])
 @login_required
 def candidate_v2_dashboard():
-    """Read-only preview; intentionally cannot record or deploy a forecast."""
+    """Authenticated candidate setup, preview and opt-in prospective ledger."""
     if not candidate_v2_enabled():
         abort(404)
-    from seva_model import candidate_v2, planning, planning_storage
-    econ_path = os.environ.get("SEVA_V2_ECONOMICS_PATH")
-    calibration_path = os.environ.get("SEVA_V2_CALIBRATION_PATH")
-    ready = bool(storage.is_configured() and econ_path and calibration_path)
+    from seva_model import candidate_v2, candidate_storage, planning, planning_storage
+    econ_path = os.environ.get("SEVA_V2_ECONOMICS_PATH") or BASE_DIR / "research" / "experiments" / "2026-12-25" / "orange_monthly_economics.csv"
     today = planning.planning_today()
-    result, error = None, None
-    if request.method == "POST":
-        if not ready:
-            error = "The private history and candidate source files must be configured by an administrator."
-        else:
-            try:
-                if request.form.get("confirmed_history") != "yes":
-                    raise ValueError("Confirm the latest distribution has been imported.")
-                target = date.fromisoformat(request.form.get("drive_date", ""))
-                position = int(request.form.get("drive_position", "0"))
-                reserve = int(request.form.get("minimum_reserve", "30"))
-                if not today < target <= today + timedelta(days=45) or position not in (1, 2) or not 30 <= reserve <= 10000:
-                    raise ValueError("Select a valid future date within 45 days, position and reserve.")
-                overrides = load_overrides(os.environ.get("SEVA_PLANNING_CALENDAR_PATH") or BASE_DIR / "config" / "drive_calendar_overrides.csv")
-                visits, calendar = planning_storage.read_planning_snapshot(CONFIG, overrides)
-                econ = candidate_v2.read_economics(econ_path)
-                result = candidate_v2.forecast_candidate(visits, calendar, future_drive_meta(target, position, CONFIG), econ, calibration_path, today, reserve)
-            except ValueError:
-                # Avoid leaking private paths or input data through error text.
-                error = "Preview could not be calculated. Verify the date, confirmed history, economic release data and private calibration file."
-            except Exception:
-                app.logger.error("Candidate v2 preview failed.")
-                error = "Preview unavailable. The existing forecast and private recipient records are unchanged."
-    return render_template("candidate_v2.html", ready=ready, result=result, error=error,
-                           min_date=(today + timedelta(days=1)).isoformat(),
-                           max_date=(today + timedelta(days=45)).isoformat()), (400 if error else 200)
+    result, error, notice = None, None, None
+    records, seed, status = [], None, {}
+    recorded=False
+    configured=storage.is_configured()
+    try:
+        if configured:
+            status=storage.get_status()
+            if status.get("initialized"):
+                seed=candidate_storage.load_seed()
+                records=candidate_storage.fetch_forecasts()
+        if request.method == "POST":
+            if not configured or not status.get("initialized"):
+                raise ValueError("Initialize the authorized lifetime history first.")
+            action=request.form.get("action", "preview")
+            overrides=load_overrides(os.environ.get("SEVA_PLANNING_CALENDAR_PATH") or BASE_DIR / "config" / "drive_calendar_overrides.csv")
+            if action=="setup":
+                if seed is not None:raise ValueError("The candidate calibration is already installed.")
+                uploaded=request.files.get("calibration_file")
+                if uploaded is None or not uploaded.filename:raise ValueError("Choose the original private calibration CSV.")
+                candidate_storage.install_seed(uploaded.stream.read(65537),CONFIG,overrides)
+                seed=candidate_storage.load_seed()
+                notice="Calibration installed. Candidate forecasting is ready."
+            elif action in ("preview","record"):
+                if seed is None:raise ValueError("Install the private calibration CSV first.")
+                if action=="record" and not candidate_record_enabled():raise ValueError("Forecast recording is disabled on this instance.")
+                if request.form.get("confirmed_history")!="yes":raise ValueError("Confirm that the latest completed distribution has been imported.")
+                target=date.fromisoformat(request.form.get("drive_date", ""));position=int(request.form.get("drive_position","0"));reserve=int(request.form.get("minimum_reserve","30"))
+                if not today<target<=today+timedelta(days=45) or position not in (1,2) or not 30<=reserve<=10000:raise ValueError("Select a future date within 45 days, valid drive position and reserve.")
+                existing=next((r for r in records if r["drive_date"]==target),None)
+                if action=="record" and existing:
+                    if existing["position"]!=position:raise ValueError("A forecast with another position is already recorded for that date.")
+                    result=existing["payload"];recorded=True;notice="Showing the original recorded forecast; it was not overwritten."
+                else:
+                    visits,calendar=planning_storage.read_planning_snapshot(CONFIG,overrides)
+                    econ=candidate_v2.read_economics(econ_path)
+                    prospective=candidate_storage.prospective_rows(records,calendar)
+                    result=candidate_v2.forecast_candidate(visits,calendar,future_drive_meta(target,position,CONFIG),econ,seed,today,reserve,prospective)
+                    if action=="record":
+                        result=candidate_storage.record_forecast(result,CONFIG,overrides)
+                        records=candidate_storage.fetch_forecasts();recorded=True;notice="Forecast recorded before the distribution; actual attendance will appear after import."
+            else:raise ValueError("Unknown candidate action.")
+    except ValueError as exc:
+        # Only fixed, approved messages may be returned from request parsing;
+        # data-library exceptions may include private paths or values.
+        known={"Initialize the authorized lifetime history first.","The candidate calibration is already installed.","Choose the original private calibration CSV.","Use the original, unedited candidate v2 calibration CSV.","Install the private calibration CSV first.","Forecast recording is disabled on this instance.","Confirm that the latest completed distribution has been imported.","Select a future date within 45 days, valid drive position and reserve.","A forecast with another position is already recorded for that date."}
+        error=str(exc) if str(exc) in known else "Candidate request could not be completed. Verify the confirmed calendar, imported history through the Christmas drive, original calibration CSV, selected date and public economic release file. No existing forecast was overwritten."
+    except Exception:
+        app.logger.error("Candidate dashboard request failed.")
+        error="Candidate service unavailable. Check the private database configuration."
+    return render_template("candidate_v2.html",ready=bool(status.get("initialized") and seed is not None),configured=configured,initialized=status.get("initialized",False),result=result,error=error,notice=notice,record_enabled=candidate_record_enabled(),recorded=recorded,records=list(reversed(records)),metrics=candidate_storage.metrics(records),latest=status.get("latest_core_drive"),min_date=(today+timedelta(days=1)).isoformat(),max_date=(today+timedelta(days=45)).isoformat()), (400 if error else 200)
 
 
 @app.errorhandler(413)
