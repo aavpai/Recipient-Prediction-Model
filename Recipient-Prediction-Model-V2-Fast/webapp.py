@@ -388,7 +388,7 @@ def planning_enabled():
 
 @app.context_processor
 def planning_navigation():
-    return {"planning_enabled": planning_enabled()}
+    return {"planning_enabled": planning_enabled(), "candidate_v2_enabled": candidate_v2_enabled()}
 
 
 @app.route("/planning", methods=["GET", "POST"])
@@ -442,6 +442,49 @@ def planning_dashboard():
     return render_template("planning.html", records=list(reversed(records)), result=result,
                            metrics=planning.evaluation_metrics(records),
                            error=error, ready=True, today=(planning.planning_today() + timedelta(days=1)).isoformat()), (400 if error else 200)
+
+
+def candidate_v2_enabled():
+    return os.environ.get("SEVA_CANDIDATE_V2_PREVIEW", "").lower() == "true"
+
+
+@app.route("/candidate-v2", methods=["GET", "POST"])
+@login_required
+def candidate_v2_dashboard():
+    """Read-only preview; intentionally cannot record or deploy a forecast."""
+    if not candidate_v2_enabled():
+        abort(404)
+    from seva_model import candidate_v2, planning, planning_storage
+    econ_path = os.environ.get("SEVA_V2_ECONOMICS_PATH")
+    calibration_path = os.environ.get("SEVA_V2_CALIBRATION_PATH")
+    ready = bool(storage.is_configured() and econ_path and calibration_path)
+    today = planning.planning_today()
+    result, error = None, None
+    if request.method == "POST":
+        if not ready:
+            error = "The private history and candidate source files must be configured by an administrator."
+        else:
+            try:
+                if request.form.get("confirmed_history") != "yes":
+                    raise ValueError("Confirm the latest distribution has been imported.")
+                target = date.fromisoformat(request.form.get("drive_date", ""))
+                position = int(request.form.get("drive_position", "0"))
+                reserve = int(request.form.get("minimum_reserve", "30"))
+                if not today < target <= today + timedelta(days=45) or position not in (1, 2) or not 30 <= reserve <= 10000:
+                    raise ValueError("Select a valid future date within 45 days, position and reserve.")
+                overrides = load_overrides(os.environ.get("SEVA_PLANNING_CALENDAR_PATH") or BASE_DIR / "config" / "drive_calendar_overrides.csv")
+                visits, calendar = planning_storage.read_planning_snapshot(CONFIG, overrides)
+                econ = candidate_v2.read_economics(econ_path)
+                result = candidate_v2.forecast_candidate(visits, calendar, future_drive_meta(target, position, CONFIG), econ, calibration_path, today, reserve)
+            except ValueError:
+                # Avoid leaking private paths or input data through error text.
+                error = "Preview could not be calculated. Verify the date, confirmed history, economic release data and private calibration file."
+            except Exception:
+                app.logger.error("Candidate v2 preview failed.")
+                error = "Preview unavailable. The existing forecast and private recipient records are unchanged."
+    return render_template("candidate_v2.html", ready=ready, result=result, error=error,
+                           min_date=(today + timedelta(days=1)).isoformat(),
+                           max_date=(today + timedelta(days=45)).isoformat()), (400 if error else 200)
 
 
 @app.errorhandler(413)
